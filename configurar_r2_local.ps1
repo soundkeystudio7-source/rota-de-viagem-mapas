@@ -2,20 +2,31 @@
 # Os valores sao digitados escondidos e nao vao para nenhum arquivo do projeto.
 $ErrorActionPreference = 'Stop'
 
-function Read-Segredo($texto) {
-    $s = Read-Host $texto -AsSecureString
-    $v = ([System.Net.NetworkCredential]::new('', $s).Password).Trim()
-    if (-not $v) { throw "Nada foi digitado em '$texto'. Rode o script de novo." }
-    return $v
+# So aceita o valor com o tamanho certo; se a colagem falhar, pergunta de novo.
+function Read-Segredo($texto, $tamanho) {
+    while ($true) {
+        # Le da area de transferencia: a janela escondida nao aceita colar em alguns PCs.
+        $null = Read-Host "$texto -> copie o valor no site, volte aqui e aperte Enter (nao precisa colar)"
+        $v = "$(Get-Clipboard -Raw)".Trim()
+        if ($v.Length -eq $tamanho -and $v -match '^[0-9a-fA-F]+$') {
+            Set-Clipboard -Value ' '
+            Write-Host 'Recebido.' -ForegroundColor Green
+            return $v
+        }
+        Write-Host "O que foi copiado tem $($v.Length) caracteres, o esperado e $tamanho. Copie de novo." -ForegroundColor Yellow
+    }
 }
+
+$conta = [Environment]::GetEnvironmentVariable('R2_ACCOUNT_ID', 'User')
+if (-not $conta -or $conta.Length -ne 32) { $conta = Read-Segredo 'Cole o Account ID' 32 }
 
 $rclone = (Get-Command rclone -ErrorAction SilentlyContinue).Source
 if (-not $rclone) { throw 'rclone nao encontrado. Feche esta janela, abra outra e tente de novo.' }
 
 $valores = [ordered]@{
-    R2_ACCOUNT_ID        = Read-Segredo 'Cole o Account ID'
-    R2_ACCESS_KEY_ID     = Read-Segredo 'Cole a Access Key ID'
-    R2_SECRET_ACCESS_KEY = Read-Segredo 'Cole a Secret Access Key'
+    R2_ACCOUNT_ID        = $conta
+    R2_ACCESS_KEY_ID     = Read-Segredo 'Cole a Access Key ID' 32
+    R2_SECRET_ACCESS_KEY = Read-Segredo 'Cole a Secret Access Key' 64
     R2_BUCKET            = 'rota-de-viagem-mapas'
 }
 foreach ($nome in $valores.Keys) {
