@@ -1,0 +1,104 @@
+name: Gerar mapas
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 1 * *"   # dia 1 de cada mes, 06:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gerar-mapas
+  cancel-in-progress: false
+
+env:
+  PACOTE: parauapebas-morros
+  BBOX: "-50.40,-6.57,-43.54,-2.36"          # oeste,sul,leste,norte
+  # Commit do submodulo src/valhalla na tag 0.6.6 do Rallista/valhalla-mobile (Valhalla 3.9.2)
+  VALHALLA_COMMIT: a919bb6b64d61d12f79ea5466d5cf599a39714ad
+  BASEMAPS_COMMIT: 42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123
+  URL_PUBLICA: https://pub-23b0651389724b18bb8ad11e426e4713.r2.dev
+
+jobs:
+  mapas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Preparar pastas e mostrar o disco
+        run: |
+          echo "WORK=$RUNNER_TEMP/work" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/saida" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/work" "$RUNNER_TEMP/saida"
+          df -h /
+          df -B1 --output=used / | tail -1 > "$RUNNER_TEMP/disco_inicio"
+          # mede o pico de disco usado durante o job
+          nohup bash -c 'while true; do df -B1 --output=used / | tail -1; sleep 10; done' > "$RUNNER_TEMP/disco_amostras" 2>/dev/null &
+
+      - name: Restaurar Valhalla compilado
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/valhalla-instalado
+          key: valhalla-${{ env.VALHALLA_COMMIT }}-${{ runner.os }}-ubuntu24
+
+      - name: Instalar dependencias (Valhalla, osmium-tool)
+        run: bash scripts/instalar_dependencias.sh
+
+      - name: Compilar o Valhalla
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/compilar_valhalla.sh
+
+      - name: Guardar Valhalla compilado no cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/valhalla-instalado
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Baixar o Brasil, conferir o MD5 e recortar o trajeto
+        run: bash scripts/baixar_recortar.sh
+
+      - name: Radares, postos, lugares e conferencia da estrada
+        run: |
+          python3 scripts/extrair_dados.py
+          python3 scripts/conferir_estrada.py
+
+      - name: Precos da ANP
+        run: python3 scripts/precos_anp.py
+
+      - name: Arquivos de rota do Valhalla
+        run: bash scripts/gerar_rotas.sh
+
+      - name: Teste de rota
+        run: python3 scripts/testar_rotas.py
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Mapa de desenho (Protomaps)
+        run: bash scripts/gerar_pmtiles.sh
+
+      - name: Manifest
+        run: |
+          python3 scripts/manifest.py
+          ls -l "$OUT"
+
+      - name: Enviar para o R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: bash scripts/enviar_r2.sh
+
+      - name: Resumo final
+        if: always()
+        run: bash scripts/resumo.sh
