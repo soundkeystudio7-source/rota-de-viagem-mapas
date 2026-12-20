@@ -11,7 +11,8 @@ mvn -B -q clean package -DskipTests
 mkdir -p data/sources
 mv "$WORK/trajeto.osm.pbf" data/sources/trajeto.osm.pbf
 IFS=, read -r O S L N <<< "$BBOX"
-echo "{\"type\":\"Polygon\",\"coordinates\":[[[$O,$S],[$L,$S],[$L,$N],[$O,$N],[$O,$S]]]}" > trajeto.geojson
+# O Planetiler so le o recorte dentro de uma FeatureCollection.
+echo "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[$O,$S],[$L,$S],[$L,$N],[$O,$N],[$O,$S]]]}}]}" > trajeto.geojson
 java -Xmx8g -jar target/*-with-deps.jar --area=trajeto --clip=trajeto.geojson --download --force \
   --output="$OUT/trajeto.pmtiles" > "$WORK/planetiler.log" 2>&1 || { tail -60 "$WORK/planetiler.log"; exit 1; }
 tail -25 "$WORK/planetiler.log"
